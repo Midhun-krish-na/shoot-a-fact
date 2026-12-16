@@ -1,0 +1,27 @@
+node_modules
+dist
+.env
+.env.*
+.devvit
+*.log
+*.zip
+# Dependencies & build output
+node_modules/
+dist/
+
+# Devvit & environment
+.devvit/
+.env
+.env.*
+*.zip
+
+# Logs & OS/Editor clutter
+*.log
+npm-debug.log*
+.DS_Store
+Thumbs.db
+.vscode/*
+!.vscode/extensions.json
+
+# TypeScript
+*.tsbuildinfo
