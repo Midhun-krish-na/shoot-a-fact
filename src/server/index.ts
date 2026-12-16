@@ -30,12 +30,24 @@ function isRedditThingId(value: string): value is RedditThingId {
   return value.startsWith('t1_') || value.startsWith('t3_');
 }
 
+function normalizeRedditThingId(value: string, defaultPrefix: 't1_' | 't3_'): RedditThingId | null {
+  const normalized =
+    value.startsWith('t1_') || value.startsWith('t3_')
+      ? value
+      : `${defaultPrefix}${value}`;
+  return isRedditThingId(normalized) ? normalized : null;
+}
+
 function getPuzzleRedisKey(dateKey: string): string {
   return `puzzle:${dateKey}`;
 }
 
 function getPostLockRedisKey(dateKey: string): string {
   return `daily-post:${dateKey}`;
+}
+
+function getScoreThreadRedisKey(postId: string): string {
+  return `score-thread:${postId}`;
 }
 
 function getPlayerRedisKey(userId: string, dateKey: string): string {
@@ -81,12 +93,8 @@ async function ensureDailyPuzzle(dateKey: string): Promise<DailyPuzzle> {
 }
 
 async function approvePostSafely(postId: string): Promise<void> {
-  const normalizedId =
-    postId.startsWith('t1_') || postId.startsWith('t3_')
-      ? postId
-      : `t3_${postId}`;
-
-  if (!isRedditThingId(normalizedId)) {
+  const normalizedId = normalizeRedditThingId(postId, 't3_');
+  if (!normalizedId) {
     return;
   }
 
@@ -95,6 +103,38 @@ async function approvePostSafely(postId: string): Promise<void> {
   } catch {
     // Ignore if app/actor lacks mod approval permissions in the target subreddit
   }
+}
+
+async function ensureScoreParentComment(postId: string): Promise<RedditThingId> {
+  const normalizedPostId = normalizeRedditThingId(postId, 't3_');
+  if (!normalizedPostId) {
+    throw new Error('Invalid post ID for scoreboard thread.');
+  }
+
+  const redisKey = getScoreThreadRedisKey(normalizedPostId);
+  const existing = await redis.get(redisKey);
+  if (existing && existing.startsWith('t1_')) {
+    return existing as RedditThingId;
+  }
+
+  const parentComment = await reddit.submitComment({
+    id: normalizedPostId,
+    text: '🏆 **Daily Scoreboard & Runs** — Reply with your Shoot-a-Fact score below!',
+  });
+
+  try {
+    await parentComment.distinguish(true);
+  } catch {
+    // Ignore if app lacks mod sticky permissions in a test sub
+  }
+
+  const normalizedCommentId = normalizeRedditThingId(parentComment.id, 't1_');
+  if (!normalizedCommentId || !normalizedCommentId.startsWith('t1_')) {
+    throw new Error('Failed to initialize stickied score thread.');
+  }
+
+  await redis.set(redisKey, normalizedCommentId);
+  return normalizedCommentId;
 }
 
 async function ensureDailyRedditPost(dateKey: string): Promise<{ created: boolean; postId?: string }> {
@@ -128,6 +168,11 @@ async function ensureDailyRedditPost(dateKey: string): Promise<{ created: boolea
   });
 
   await approvePostSafely(post.id);
+  try {
+    await ensureScoreParentComment(post.id);
+  } catch {
+    // Will retry lazily if a player shares a score later
+  }
   await redis.set(lockKey, post.id);
   return { created: true, postId: post.id };
 }
@@ -405,7 +450,7 @@ app.post('/api/share/reddit', async (c) => {
     const postId = context.postId;
     if (!postId) {
       return c.json(
-        { ok: false, error: 'Open this game inside a Reddit post to share to the thread.' },
+        { ok: false, error: 'Open this game inside a Reddit post to share your score.' },
         400,
       );
     }
@@ -415,7 +460,8 @@ app.post('/api/share/reddit', async (c) => {
       return c.json({ ok: false, error: 'Invalid share payload.' }, 400);
     }
 
-    const { dateKey, themeTitle, outcome, scoreDelta, coinsDelta, factTitle } = body as {
+    const { confirmed, dateKey, themeTitle, outcome, scoreDelta, coinsDelta, factTitle } = body as {
+      confirmed?: unknown;
       dateKey?: unknown;
       themeTitle?: unknown;
       outcome?: unknown;
@@ -423,6 +469,13 @@ app.post('/api/share/reddit', async (c) => {
       coinsDelta?: unknown;
       factTitle?: unknown;
     };
+
+    if (confirmed !== true) {
+      return c.json(
+        { ok: false, error: 'Explicit confirmation is required before posting a score reply.' },
+        400,
+      );
+    }
 
     const safeDateKey =
       typeof dateKey === 'string' && dateKey.trim()
@@ -454,31 +507,23 @@ app.post('/api/share/reddit', async (c) => {
       headline,
       `Score: **+${safeScore}** · Coins earned: **+${safeCoins}**`,
       ...(isWin && safeFactTitle ? [`Unlocked fact: *${safeFactTitle}*`] : []),
-      `Can you beat **+${safeScore}** pts? Play the post above!`,
     ];
 
-    const commentText = lines.join('\n\n');
+    const parentCommentId = await ensureScoreParentComment(postId);
 
-    try {
-      await reddit.submitComment({
-        id: postId,
-        text: commentText,
-        runAs: 'USER',
-      });
-    } catch {
-      await reddit.submitComment({
-        id: postId,
-        text: commentText,
-      });
-    }
+    await reddit.submitComment({
+      id: parentCommentId,
+      text: lines.join('\n\n'),
+      runAs: 'USER',
+    });
 
     return c.json({
       ok: true,
-      message: 'Posted your score to the thread.',
+      message: 'Posted your score reply under the pinned scoreboard comment.',
     });
   } catch (err) {
     const message =
-      err instanceof Error ? err.message : 'Failed to post comment on Reddit.';
+      err instanceof Error ? err.message : 'Failed to post score reply as your Reddit account.';
     return c.json({ ok: false, error: message }, 500);
   }
 });
@@ -508,6 +553,11 @@ internal.post('/menu/post-create', async (c) => {
       entry: 'default',
     });
     await approvePostSafely(post.id);
+    try {
+      await ensureScoreParentComment(post.id);
+    } catch {
+      // Will retry lazily if a player shares a score later
+    }
     await redis.set(getPostLockRedisKey(dateKey), post.id);
     return c.json({
       showToast: `Created daily post for ${dateKey}`,
