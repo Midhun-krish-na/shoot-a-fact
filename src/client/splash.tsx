@@ -55,7 +55,7 @@ function SplashBoardPreview({
   return (
     <svg
       viewBox={`0 0 ${width} ${height}`}
-      className="mx-auto block h-36 w-full max-w-70"
+      className="mx-auto block h-24 w-full max-w-64"
       role="img"
       aria-label="Board preview"
     >
@@ -193,8 +193,8 @@ export function Splash() {
   if (loading) {
     return (
       <main
-        style={{ backgroundColor: '#f7f6f2', minHeight: '100dvh' }}
-        className={`flex items-center justify-center p-4 ${theme.shell}`}
+        style={{ backgroundColor: '#f7f6f2', height: '100%', overflow: 'hidden' }}
+        className={`flex h-full w-full items-center justify-center overflow-hidden p-3 ${theme.shell}`}
       >
         <div className={`rounded-xl border px-4 py-2.5 shadow-xs ${theme.surface}`}>
           <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-zinc-500">
@@ -208,8 +208,8 @@ export function Splash() {
   if (errorMsg || !puzzle) {
     return (
       <main
-        style={{ backgroundColor: '#f7f6f2', minHeight: '100dvh' }}
-        className={`flex flex-col items-center justify-center gap-3 p-4 ${theme.shell}`}
+        style={{ backgroundColor: '#f7f6f2', height: '100%', overflow: 'hidden' }}
+        className={`flex h-full w-full flex-col items-center justify-center gap-2 overflow-hidden p-3 ${theme.shell}`}
       >
         <div className={`w-full max-w-sm rounded-2xl border p-4 text-center shadow-xs ${theme.surface}`}>
           <p className="text-xs text-zinc-700">{errorMsg ?? 'Could not load puzzle.'}</p>
@@ -227,42 +227,42 @@ export function Splash() {
 
   return (
     <main
-      style={{ backgroundColor: '#f7f6f2', minHeight: '100dvh' }}
-      className={`flex items-center justify-center p-3 ${theme.shell}`}
+      style={{ backgroundColor: '#f7f6f2', height: '100%', overflow: 'hidden' }}
+      className={`flex h-full w-full items-center justify-center overflow-hidden p-2 ${theme.shell}`}
     >
       <div
         style={{ backgroundColor: '#ffffff', borderColor: '#e5e2dc' }}
-        className={`w-full max-w-sm rounded-2xl border border-t-4 border-t-red-600 p-4 shadow-sm ${theme.surface}`}
+        className={`w-full max-w-sm overflow-hidden rounded-2xl border border-t-4 border-t-red-600 p-3 shadow-sm ${theme.surface}`}
       >
-        <div className="flex items-center justify-center gap-2">
+        <div className="flex items-center justify-center gap-1.5">
           <span className="h-1.5 w-1.5 rounded-full bg-red-600" />
-          <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-red-600">
+          <p className="truncate text-[10px] font-bold uppercase tracking-[0.16em] text-red-600">
             {puzzle.dateKey} · {puzzle.themeTitle}
           </p>
         </div>
 
-        <h1 className="mt-1.5 text-center font-serif text-2xl font-bold tracking-tight text-zinc-900">
+        <h1 className="mt-1 text-center font-serif text-xl font-bold tracking-tight text-zinc-900">
           Shoot-a-Fact
         </h1>
 
-        <p className="mx-auto mt-1 max-w-xs text-center text-xs leading-relaxed text-zinc-600">
+        <p className="mx-auto mt-0.5 max-w-xs text-center text-[11px] leading-snug text-zinc-600">
           Bank shots off side rails to clear clusters and unlock a fact.
         </p>
 
-        <div className={`mt-3.5 rounded-xl border p-2.5 ${theme.subtleCard}`}>
+        <div className={`mt-2.5 rounded-xl border p-2 ${theme.subtleCard}`}>
           <SplashBoardPreview
             cells={puzzle.cells}
             rows={puzzle.rows}
             cols={puzzle.cols}
           />
-          <div className="mt-2 flex items-center justify-between border-t border-[#e5e2dc] pt-2 px-1 text-[11px] font-medium tabular-nums text-zinc-600">
+          <div className="mt-1.5 flex items-center justify-between border-t border-[#e5e2dc] px-1 pt-1.5 text-[11px] font-medium tabular-nums text-zinc-600">
             <span>{puzzle.cells.length} bubbles</span>
             <span className="text-zinc-300">/</span>
             <span>{progress.shotsRemaining} shots</span>
           </div>
         </div>
 
-        <div className="mt-3.5 grid grid-cols-2 divide-x divide-[#e5e2dc] rounded-xl border border-[#e5e2dc] bg-[#fcfbf8] py-2 text-center">
+        <div className="mt-2.5 grid grid-cols-2 divide-x divide-[#e5e2dc] rounded-xl border border-[#e5e2dc] bg-[#fcfbf8] py-1.5 text-center">
           <div className="px-2">
             <strong className="block text-sm font-bold tabular-nums text-zinc-900">
               {progress.coins}
@@ -285,7 +285,7 @@ export function Splash() {
           type="button"
           onClick={handleOpenGame}
           style={{ backgroundColor: '#f59e0b', borderColor: '#d97706', color: '#09090b' }}
-          className={`mt-3.5 w-full cursor-pointer rounded-xl border px-4 py-2.5 text-sm shadow-2xs transition active:scale-[0.99] ${theme.primaryButton}`}
+          className={`mt-2.5 w-full cursor-pointer rounded-xl border px-4 py-2 text-sm shadow-2xs transition active:scale-[0.99] ${theme.primaryButton}`}
         >
           Play Board
         </button>
