@@ -48,6 +48,9 @@ type Projectile = {
   color: BubbleColor;
   isWild: boolean;
   isBomb: boolean;
+  squish: number;
+  inSqueeze: boolean;
+  forceStick: boolean;
 };
 
 type PopParticle = {
@@ -89,6 +92,9 @@ const BREACH_LINE_Y = LAUNCHER_Y - 56;
 const PROJECTILE_SPEED = 880;
 const TOUCH_THUMB_OFFSET_Y = 28;
 const CANCEL_ZONE_Y = LAUNCHER_Y + 28;
+
+// Collision factors for tight-gap squeeze mechanic
+const HARD_HIT_FACTOR = 0.74;
 
 const PALETTE: Record<
   BubbleColor,
@@ -260,6 +266,7 @@ function computeAimPath(
   const minX = SIDE_WALL + bubbleRadius;
   const maxX = CANVAS_WIDTH - SIDE_WALL - bubbleRadius;
   const minY = TOP_MARGIN + bubbleRadius;
+  const hardHitDist = bubbleRadius * 2 * HARD_HIT_FACTOR;
 
   for (let step = 0; step < 380; step += 1) {
     x += vx;
@@ -289,7 +296,7 @@ function computeAimPath(
       break;
     }
 
-    const hit = bubbles.some((b) => Math.hypot(b.x - x, b.y - y) <= bubbleRadius * 1.82);
+    const hit = bubbles.some((b) => Math.hypot(b.x - x, b.y - y) <= hardHitDist);
     if (hit) {
       points.push({ x, y });
       break;
@@ -305,17 +312,32 @@ function drawMarbleBubble(
   y: number,
   radius: number,
   color: BubbleColor,
-  options?: { isWild?: boolean; isBomb?: boolean },
+  options?: {
+    isWild?: boolean;
+    isBomb?: boolean;
+    squish?: number;
+    moveAngle?: number;
+  },
 ) {
   const r = Math.max(4, radius - 1);
+  const squish = Math.min(1, Math.max(0, options?.squish ?? 0));
+
   ctx.save();
+  ctx.translate(x, y);
+
+  if (squish > 0.01 && options?.moveAngle !== undefined) {
+    ctx.rotate(options.moveAngle);
+    const scaleX = 1 + squish * 0.3;
+    const scaleY = 1 - squish * 0.28;
+    ctx.scale(scaleX, scaleY);
+  }
 
   ctx.beginPath();
-  ctx.arc(x, y + 1.5, r, 0, Math.PI * 2);
+  ctx.arc(0, 1.5, r, 0, Math.PI * 2);
   ctx.fillStyle = 'rgba(0, 0, 0, 0.28)';
   ctx.fill();
 
-  const grad = ctx.createRadialGradient(x - r * 0.32, y - r * 0.35, r * 0.1, x, y, r);
+  const grad = ctx.createRadialGradient(-r * 0.32, -r * 0.35, r * 0.1, 0, 0, r);
 
   if (options?.isBomb) {
     grad.addColorStop(0, '#78716c');
@@ -333,7 +355,7 @@ function drawMarbleBubble(
   }
 
   ctx.beginPath();
-  ctx.arc(x, y, r, 0, Math.PI * 2);
+  ctx.arc(0, 0, r, 0, Math.PI * 2);
   ctx.fillStyle = grad;
   ctx.fill();
 
@@ -342,22 +364,22 @@ function drawMarbleBubble(
   ctx.stroke();
 
   ctx.beginPath();
-  ctx.ellipse(x - r * 0.3, y - r * 0.34, r * 0.26, r * 0.14, -0.6, 0, Math.PI * 2);
+  ctx.ellipse(-r * 0.3, -r * 0.34, r * 0.26, r * 0.14, -0.6, 0, Math.PI * 2);
   ctx.fillStyle = 'rgba(255, 255, 255, 0.45)';
   ctx.fill();
 
   if (options?.isBomb) {
     ctx.fillStyle = '#fafaf9';
     ctx.beginPath();
-    ctx.arc(x, y + 1, r * 0.24, 0, Math.PI * 2);
+    ctx.arc(0, 1, r * 0.24, 0, Math.PI * 2);
     ctx.fill();
   } else if (options?.isWild) {
     ctx.fillStyle = '#ffffff';
     ctx.beginPath();
-    ctx.moveTo(x, y - r * 0.32);
-    ctx.lineTo(x + r * 0.28, y);
-    ctx.lineTo(x, y + r * 0.32);
-    ctx.lineTo(x - r * 0.28, y);
+    ctx.moveTo(0, -r * 0.32);
+    ctx.lineTo(r * 0.28, 0);
+    ctx.lineTo(0, r * 0.32);
+    ctx.lineTo(-r * 0.28, 0);
     ctx.closePath();
     ctx.fill();
   }
@@ -656,7 +678,7 @@ export function BubbleCanvas({
           `Popped ${poppedBubbles.length}${floatingBubbles.length > 0 ? ` + dropped ${floatingBubbles.length}` : ''}.`,
         );
       } else {
-        setStatusNote('Drag to aim · Release to fire');
+        setStatusNote('Drag to aim · Tap/Space mid-flight to stick in gap');
       }
 
       const nextBoardCells: BoardCell[] = finalBubbles.map(({ row, col, color }) => ({
@@ -723,6 +745,11 @@ export function BubbleCanvas({
       ) {
         return;
       }
+      if (e.code === 'Space' && projectileRef.current) {
+        e.preventDefault();
+        projectileRef.current.forceStick = true;
+        return;
+      }
       const key = e.key.toLowerCase();
       if (key === 'x' || key === 's' || e.key === 'Shift') {
         e.preventDefault();
@@ -746,8 +773,9 @@ export function BubbleCanvas({
 
       const proj = projectileRef.current;
       if (proj) {
-        proj.x += proj.vx * dt;
-        proj.y += proj.vy * dt;
+        const speedFactor = proj.inSqueeze ? 0.86 : 1;
+        proj.x += proj.vx * dt * speedFactor;
+        proj.y += proj.vy * dt * speedFactor;
 
         const minX = SIDE_WALL + proj.radius;
         const maxX = CANVAS_WIDTH - SIDE_WALL - proj.radius;
@@ -770,11 +798,39 @@ export function BubbleCanvas({
           );
         }
 
-        const hitBubble = bubblesRef.current.some(
-          (b) => Math.hypot(b.x - proj.x, b.y - proj.y) <= proj.radius + bubbleRadius - 3,
-        );
+        const hardHitDist = (proj.radius + bubbleRadius) * HARD_HIT_FACTOR;
+        const squeezeOuterDist = proj.radius + bubbleRadius - 2;
 
-        if (proj.y <= minY || hitBubble) {
+        let minNeighborDist = Number.POSITIVE_INFINITY;
+        for (const b of bubblesRef.current) {
+          const d = Math.hypot(b.x - proj.x, b.y - proj.y);
+          if (d < minNeighborDist) {
+            minNeighborDist = d;
+          }
+        }
+
+        const hitHard = minNeighborDist <= hardHitDist;
+        const inSqueeze = !hitHard && minNeighborDist <= squeezeOuterDist;
+        proj.inSqueeze = inSqueeze;
+
+        if (inSqueeze) {
+          const tightness =
+            1 -
+            Math.max(
+              0,
+              (minNeighborDist - hardHitDist) /
+                Math.max(1, squeezeOuterDist - hardHitDist),
+            );
+          proj.squish = Math.min(1, Math.max(proj.squish, tightness));
+        } else {
+          proj.squish *= 0.8;
+        }
+
+        if (proj.y <= minY || hitHard || (proj.forceStick && inSqueeze)) {
+          projectileRef.current = null;
+          resolveImpact(proj);
+        } else if (proj.forceStick && minNeighborDist <= squeezeOuterDist + bubbleRadius * 0.5) {
+          // Player tapped/pressed Space right near a gap — stick cleanly
           projectileRef.current = null;
           resolveImpact(proj);
         }
@@ -957,12 +1013,15 @@ export function BubbleCanvas({
         const queueY = LAUNCHER_Y + 4;
         drawMarbleBubble(ctx, queueX, queueY, bubbleRadius * 0.72, queuedColorRef.current);
 
-        // Flying projectile
+        // Flying projectile (with squish deformation through tight gaps)
         const activeProj = projectileRef.current;
         if (activeProj) {
+          const moveAngle = Math.atan2(activeProj.vy, activeProj.vx);
           drawMarbleBubble(ctx, activeProj.x, activeProj.y, activeProj.radius, activeProj.color, {
             isWild: activeProj.isWild,
             isBomb: activeProj.isBomb,
+            squish: activeProj.squish,
+            moveAngle,
           });
         }
       }
@@ -1039,6 +1098,9 @@ export function BubbleCanvas({
       color: currentColorRef.current,
       isWild: activeWildCharge,
       isBomb: activeBombCharge,
+      squish: 0,
+      inSqueeze: false,
+      forceStick: false,
     };
   };
 
@@ -1050,12 +1112,12 @@ export function BubbleCanvas({
           width={CANVAS_WIDTH}
           height={CANVAS_HEIGHT}
           onPointerDown={(e) => {
-            if (
-              disabled ||
-              projectileRef.current ||
-              shotsRemaining <= 0 ||
-              bubblesRef.current.length === 0
-            ) {
+            // Tap/click while bubble is in flight to wedge & stick it in a gap
+            if (projectileRef.current) {
+              projectileRef.current.forceStick = true;
+              return;
+            }
+            if (disabled || shotsRemaining <= 0 || bubblesRef.current.length === 0) {
               return;
             }
             if (e.pointerType !== 'mouse') {
@@ -1113,13 +1175,14 @@ export function BubbleCanvas({
       </div>
 
       <div className="mt-1.5 flex w-full max-w-105 shrink-0 items-center justify-between gap-2 px-1">
-        <p className="truncate text-xs opacity-80">{statusNote}</p>
+        <p className="truncate text-[11px] font-medium opacity-75">{statusNote}</p>
         <button
           type="button"
           onClick={handleSwapAmmo}
-          className="shrink-0 cursor-pointer rounded-md border border-[#b48a3c]/40 px-2.5 py-1 text-xs font-medium transition-colors hover:bg-[#b48a3c]/15"
+          disabled={disabled}
+          className="shrink-0 cursor-pointer rounded-lg border border-[#b48a3c]/40 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide opacity-85 transition hover:opacity-100 disabled:cursor-not-allowed disabled:opacity-40"
         >
-          Swap Orb
+          Swap (X)
         </button>
       </div>
     </div>

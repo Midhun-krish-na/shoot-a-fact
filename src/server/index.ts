@@ -46,6 +46,11 @@ function getPostLockRedisKey(dateKey: string): string {
   return `daily-post:${dateKey}`;
 }
 
+function getPostDateRedisKey(postId: string): string {
+  const normalized = normalizeRedditThingId(postId, 't3_') ?? postId;
+  return `post-date:${normalized}`;
+}
+
 function getScoreThreadRedisKey(postId: string): string {
   return `score-thread:${postId}`;
 }
@@ -56,6 +61,32 @@ function getPlayerRedisKey(userId: string, dateKey: string): string {
 
 function getPlayerStreakRedisKey(userId: string): string {
   return `streak:${userId}`;
+}
+
+async function resolvePostDateKey(postId?: string): Promise<string> {
+  if (postId) {
+    const key = getPostDateRedisKey(postId);
+    const saved = await redis.get(key);
+    if (saved) {
+      return saved;
+    }
+
+    try {
+      const normalized = normalizeRedditThingId(postId, 't3_');
+      if (normalized && normalized.startsWith('t3_')) {
+        const post = await reddit.getPostById(normalized as `t3_${string}`);
+        const match = post.title.match(/\((\d{4}-\d{2}-\d{2})\)/);
+        if (match?.[1]) {
+          await redis.set(key, match[1]);
+          return match[1];
+        }
+      }
+    } catch {
+      // Fall through to today's UTC date only if title lookup fails
+    }
+  }
+
+  return getUtcDateKey();
 }
 
 function createDefaultProgress(dateKey: string, streakDays: number): PlayerProgress {
@@ -174,6 +205,7 @@ async function ensureDailyRedditPost(dateKey: string): Promise<{ created: boolea
     // Will retry lazily if a player shares a score later
   }
   await redis.set(lockKey, post.id);
+  await redis.set(getPostDateRedisKey(post.id), dateKey);
   return { created: true, postId: post.id };
 }
 
@@ -243,7 +275,7 @@ async function loadOrInitPlayerProgress(userId: string, dateKey: string): Promis
     }
   }
 
-  const streakDays = await computePlayerStreak(userId, dateKey);
+  const streakDays = await computePlayerStreak(userId, getUtcDateKey());
   const fresh = createDefaultProgress(dateKey, streakDays);
   await redis.set(playerKey, JSON.stringify(fresh));
   return fresh;
@@ -254,7 +286,7 @@ const internal = new Hono();
 
 app.get('/api/game/state', async (c) => {
   try {
-    const dateKey = getUtcDateKey();
+    const dateKey = await resolvePostDateKey(context.postId);
     const userId = context.userId ?? 'anonymous-player';
     const puzzle = await ensureDailyPuzzle(dateKey);
     const progress = await loadOrInitPlayerProgress(userId, dateKey);
@@ -293,7 +325,7 @@ app.post('/api/game/key-hit', async (c) => {
         ? Math.min(Math.floor(bonusCoins), 200)
         : 0;
 
-    const dateKey = getUtcDateKey();
+    const dateKey = await resolvePostDateKey(context.postId);
     const userId = context.userId ?? 'anonymous-player';
     const puzzle = await ensureDailyPuzzle(dateKey);
     const current = await loadOrInitPlayerProgress(userId, dateKey);
@@ -344,7 +376,7 @@ app.post('/api/game/shop/buy', async (c) => {
       return c.json({ ok: false, error: 'Invalid shop item.' }, 400);
     }
 
-    const dateKey = getUtcDateKey();
+    const dateKey = await resolvePostDateKey(context.postId);
     const userId = context.userId ?? 'anonymous-player';
     const current = await loadOrInitPlayerProgress(userId, dateKey);
     const result = buyShopItem(current, itemId as ShopItemId);
@@ -373,7 +405,7 @@ app.post('/api/game/shop/activate', async (c) => {
       return c.json({ ok: false, error: 'Item cannot be manually activated.' }, 400);
     }
 
-    const dateKey = getUtcDateKey();
+    const dateKey = await resolvePostDateKey(context.postId);
     const userId = context.userId ?? 'anonymous-player';
     const current = await loadOrInitPlayerProgress(userId, dateKey);
     const result = activateInventoryItem(current, itemId);
@@ -413,7 +445,7 @@ app.post('/api/game/shot-update', async (c) => {
       decrementSight?: unknown;
     };
 
-    const dateKey = getUtcDateKey();
+    const dateKey = await resolvePostDateKey(context.postId);
     const userId = context.userId ?? 'anonymous-player';
     const current = await loadOrInitPlayerProgress(userId, dateKey);
 
@@ -480,7 +512,7 @@ app.post('/api/share/reddit', async (c) => {
     const safeDateKey =
       typeof dateKey === 'string' && dateKey.trim()
         ? dateKey.trim().slice(0, 32)
-        : getUtcDateKey();
+        : await resolvePostDateKey(postId);
     const safeTheme =
       typeof themeTitle === 'string' && themeTitle.trim()
         ? themeTitle.trim().slice(0, 80)
@@ -559,6 +591,7 @@ internal.post('/menu/post-create', async (c) => {
       // Will retry lazily if a player shares a score later
     }
     await redis.set(getPostLockRedisKey(dateKey), post.id);
+    await redis.set(getPostDateRedisKey(post.id), dateKey);
     return c.json({
       showToast: `Created daily post for ${dateKey}`,
       navigateTo: post.url,
